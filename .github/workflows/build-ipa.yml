@@ -1,0 +1,48 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios-client
+        run: xcodegen generate --spec project.yml
+
+      - name: Build (Release, unsigned)
+        working-directory: ios-client
+        run: |
+          xcodebuild \
+            -project QuestVR.xcodeproj \
+            -scheme QuestVR \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+      - name: Package IPA
+        working-directory: ios-client
+        run: |
+          rm -rf Payload iosa-quest-vr.ipa
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/QuestVR.app Payload/
+          zip -qry iosa-quest-vr.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: iosa-quest-vr-ipa
+          path: ios-client/iosa-quest-vr.ipa

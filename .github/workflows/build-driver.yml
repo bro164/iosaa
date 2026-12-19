@@ -1,0 +1,40 @@
+name: Build SteamVR driver
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pc-bridge/driver/**"
+      - ".github/workflows/build-driver.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get OpenVR headers
+        shell: pwsh
+        run: git clone --depth 1 https://github.com/ValveSoftware/openvr.git openvr-sdk
+
+      - name: Configure
+        shell: pwsh
+        run: cmake -S pc-bridge/driver -B build -A x64 "-DOPENVR_HEADERS=$PWD/openvr-sdk/headers"
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release
+
+      - name: Package driver folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/quest_bridge/bin/win64 | Out-Null
+          Copy-Item pc-bridge/driver/quest_bridge/* out/quest_bridge -Recurse -Force
+          Copy-Item build/Release/driver_quest_bridge.dll out/quest_bridge/bin/win64/
+
+      - name: Upload driver
+        uses: actions/upload-artifact@v4
+        with:
+          name: quest-bridge-driver
+          path: out
