@@ -1,0 +1,9 @@
+*.xcodeproj
+ios-client/Info.plist
+ios-client/build/
+build/
+out/
+__pycache__/
+*.pyc
+*.ipa
+.DS_Store
