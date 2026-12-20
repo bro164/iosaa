@@ -54,6 +54,8 @@ final class HandTracker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     private var fistOn = [false, false]
     private var prevTracked = [false, false]
     private var prevPos = [SIMD3<Float>.zero, SIMD3<Float>.zero]
+    private var smPinch: [Float] = [1, 1]
+    private var smCurl: [Float] = [1.8, 1.8]
 
     private struct Raw {
         var state: HandState
@@ -160,6 +162,8 @@ final class HandTracker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
 
         // Глубина по размеру ладони (запястье → основание среднего пальца ≈ 9.5 см).
         var d = 0.095 / ((palmPx / w) * 2 * tanH)
+        let widthPx = simd_length(px(p[5]) - px(p[17]))            // ширина ладони (≈ 7.5 см)
+        if widthPx > 8 { d = min(d, 0.075 / ((widthPx / w) * 2 * tanH)) }   // меньше ошибка при наклоне кисти
         d = min(max(d, 0.15), 0.9)
         let tanV = tanH * h / w
         var joints = [SIMD3<Float>](repeating: .zero, count: 21)
@@ -187,14 +191,18 @@ final class HandTracker: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
             return HandState()
         }
         var s = r.state
-        fistOn[i] = fistOn[i] ? r.curl < 1.5 : r.curl < 1.2
-        let extended = r.curl > 1.35                    // остальные пальцы выпрямлены → это ОК-знак, а не кулак
-        let ring = pinchOn[i] ? r.pinchRatio < 0.45 : r.pinchRatio < 0.30
+        let pr = prevTracked[i] ? smPinch[i] * 0.4 + r.pinchRatio * 0.6 : r.pinchRatio
+        let cu = prevTracked[i] ? smCurl[i] * 0.4 + r.curl * 0.6 : r.curl
+        smPinch[i] = pr
+        smCurl[i] = cu
+        fistOn[i] = fistOn[i] ? cu < 1.5 : cu < 1.2
+        let extended = cu > 1.35                        // остальные пальцы выпрямлены → это ОК-знак, а не кулак
+        let ring = pinchOn[i] ? pr < 0.45 : pr < 0.30
         pinchOn[i] = ring && extended && !fistOn[i]
         s.fist = fistOn[i]
         s.pinching = pinchOn[i]
-        s.trigger = pinchOn[i] ? 1 : (extended ? min(max((0.6 - r.pinchRatio) / 0.35, 0), 0.9) : 0)
-        s.grip = fistOn[i] ? 1 : min(max((1.7 - r.curl) / 0.6, 0), 0.9)
+        s.trigger = pinchOn[i] ? 1 : (extended ? min(max((0.6 - pr) / 0.35, 0), 0.9) : 0)
+        s.grip = fistOn[i] ? 1 : min(max((1.7 - cu) / 0.6, 0), 0.9)
         prevTracked[i] = true
         prevPos[i] = s.position
         return s

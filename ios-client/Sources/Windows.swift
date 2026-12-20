@@ -282,6 +282,7 @@ final class SettingsWindow: WindowNode {
     private unowned let world: World
     private let info = SCNNode(geometry: SCNPlane(width: 1.2, height: 0.4))
     private var passBtn: ButtonNode?
+    private var sizeBtn: ButtonNode?
 
     init(world: World) {
         self.world = world
@@ -295,51 +296,63 @@ final class SettingsWindow: WindowNode {
         info.position = SCNVector3(0, 0.36, 0)
         addChildNode(info)
 
-        func btn(_ title: String, _ x: Float, _ y: Float, _ color: UIColor, _ a: @escaping () -> Void) -> ButtonNode {
-            let b = ButtonNode(width: 0.58, height: 0.14,
-                               image: UI.label(title, size: CGSize(width: 580, height: 140), font: 38, bg: color, corner: 70),
-                               action: a)
+        func btn(_ x: Float, _ y: Float, _ a: @escaping () -> Void) -> ButtonNode {
+            let b = ButtonNode(width: 0.58, height: 0.14, image: UI.solid(.clear), action: a)
             b.position = SCNVector3(x, y, 0.002)
             addChildNode(b)
             return b
         }
-        let gray = UIColor(white: 0.22, alpha: 0.96)
-        _ = btn("Изменить IP ПК", -0.31, 0.06, gray) { [weak self] in
+        _ = btn(-0.31, 0.06) { [weak self] in
             guard let s = self else { return }
             s.world.askText("IP адрес ПК", initial: Prefs.host) { t in
                 Prefs.host = t.trimmingCharacters(in: .whitespaces)
                 s.refresh()
             }
-        }
-        _ = btn("Центрировать вид", 0.31, 0.06, gray) { [weak self] in
+        }.also { $0.setImage(SettingsWindow.button("Изменить IP ПК")) }
+        _ = btn(0.31, 0.06) { [weak self] in
             self?.world.onRecenter?()
             self?.world.showToast("Вид отцентрирован")
-        }
-        passBtn = btn(passTitle(), -0.31, -0.12, gray) { [weak self] in
+        }.also { $0.setImage(SettingsWindow.button("Центрировать вид")) }
+        passBtn = btn(-0.31, -0.12) { [weak self] in
             guard let s = self else { return }
             s.world.setPassthrough(!s.world.passthroughOn)
             s.refresh()
         }
-        _ = btn("Сбросить свои приложения", 0.31, -0.12, gray) { [weak self] in
+        sizeBtn = btn(0.31, -0.12) { [weak self] in
+            Prefs.camMode = (Prefs.camMode + 1) % 3
+            self?.refresh()
+        }
+        _ = btn(-0.31, -0.3) { [weak self] in
             Prefs.apps = []
             self?.world.rebuildDock()
-        }
-        _ = btn("Закрыть", 0, -0.3, UIColor(red: 0.6, green: 0.15, blue: 0.15, alpha: 1)) { [weak self] in
+        }.also { $0.setImage(SettingsWindow.button("Сбросить свои приложения")) }
+        _ = btn(0.31, -0.3) { [weak self] in
             self?.world.closeWindow()
-        }
+        }.also { $0.setImage(SettingsWindow.button("Закрыть", color: UIColor(red: 0.6, green: 0.15, blue: 0.15, alpha: 1))) }
+
         refresh()
         runAction(.repeatForever(.sequence([.wait(duration: 1), .run { [weak self] _ in self?.refresh() }])))
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func passTitle() -> String { world.passthroughOn ? "Камера на фоне: ВКЛ" : "Камера на фоне: ВЫКЛ" }
+    private static func button(_ t: String, color: UIColor = UIColor(white: 0.22, alpha: 0.96)) -> UIImage {
+        UI.label(t, size: CGSize(width: 580, height: 140), font: 36, bg: color, corner: 70)
+    }
 
     func refresh() {
         let t = "Хост ПК: \(Prefs.host)\nUDP \(Prefs.udpPort) · TCP \(Prefs.tcpPort) · IPD 0.064 м\n\(world.handStatus())"
         info.geometry?.firstMaterial?.diffuse.contents = UI.label(
             t, size: CGSize(width: 1200, height: 400), font: 36, bg: UIColor(white: 0.1, alpha: 0.9))
-        passBtn?.setImage(UI.label(passTitle(), size: CGSize(width: 580, height: 140), font: 38,
-                                   bg: world.passthroughOn ? UIColor(red: 0.1, green: 0.5, blue: 0.3, alpha: 0.96)
-                                                           : UIColor(white: 0.22, alpha: 0.96), corner: 70))
+        let on = world.passthroughOn
+        passBtn?.setImage(SettingsWindow.button(on ? "Камера на фоне: ВКЛ" : "Камера на фоне: ВЫКЛ",
+                                                color: on ? UIColor(red: 0.1, green: 0.5, blue: 0.3, alpha: 0.96)
+                                                          : UIColor(white: 0.22, alpha: 0.96)))
+        let names = ["Размер камеры: реальный", "Размер камеры: средний", "Размер камеры: на весь экран"]
+        sizeBtn?.setImage(SettingsWindow.button(names[Prefs.camMode % 3]))
     }
+}
+
+private extension ButtonNode {
+    @discardableResult
+    func also(_ f: (ButtonNode) -> Void) -> ButtonNode { f(self); return self }
 }

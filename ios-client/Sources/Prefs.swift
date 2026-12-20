@@ -20,6 +20,12 @@ enum Prefs {
         set { d.set(newValue, forKey: "passthrough") }
     }
 
+    /// 0 — реальный угол камеры, 1 — средний, 2 — во весь экран (по умолчанию)
+    static var camMode: Int {
+        get { d.object(forKey: "camMode") as? Int ?? 2 }
+        set { d.set(newValue, forKey: "camMode") }
+    }
+
     static var apps: [CustomApp] {
         get {
             guard let data = d.data(forKey: "apps"),

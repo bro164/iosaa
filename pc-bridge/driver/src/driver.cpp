@@ -278,7 +278,14 @@ private:
             } else {
                 std::this_thread::sleep_for(std::chrono::milliseconds(4));
             }
-            const bool fresh = std::chrono::steady_clock::now() - lastRx < std::chrono::milliseconds(500);
+            const auto now = std::chrono::steady_clock::now();
+            const bool fresh = now - lastRx < std::chrono::milliseconds(500);
+            // Пока телефон шлёт данные, говорим SteamVR «шлем на голове», чтобы он не уходил в режим ожидания (чёрный экран).
+            if (fresh && now - lastWake_ > std::chrono::seconds(4) && hmd_.id != k_unTrackedDeviceIndexInvalid) {
+                VREvent_Data_t none{};
+                VRServerDriverHost()->VendorSpecificEvent(hmd_.id, VREvent_TrackedDeviceUserInteractionStarted, none, 0.0);
+                lastWake_ = now;
+            }
             hmd_.Push(latest_);
             left_.Push(latest_.hands[0], fresh, latest_.move[0], latest_.move[1]);
             right_.Push(latest_.hands[1], fresh, 0.0f, 0.0f);
@@ -291,6 +298,7 @@ private:
     Controller left_{"QVR-LEFT-0001", TrackedControllerRole_LeftHand};
     Controller right_{"QVR-RIGHT-0001", TrackedControllerRole_RightHand};
     DrvPkt latest_{};
+    std::chrono::steady_clock::time_point lastWake_{};
     uint16_t port_ = 9945;
     std::atomic<bool> running_{false};
     std::thread worker_;

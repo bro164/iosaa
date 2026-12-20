@@ -87,7 +87,16 @@ final class World {
 
     func updateCamera(_ img: CGImage, tanH: Float, aspect: Float) {
         guard Prefs.passthrough, let g = cam.geometry as? SCNPlane else { return }
-        let w = CGFloat(2 * 3 * tanH), h = w / CGFloat(max(aspect, 0.5))
+        let asp = max(aspect, 0.5)
+        let realH = 2 * 3 * (tanH / asp)                          // реальный угол камеры на расстоянии 3 м
+        let fillH = 2 * 3 * tan(Float(52) * Float.pi / 180)       // перекрывает вертикальный угол обзора (95°)
+        let hh: Float
+        switch Prefs.camMode {
+        case 0: hh = realH
+        case 1: hh = (realH + fillH) / 2
+        default: hh = fillH
+        }
+        let w = CGFloat(hh * asp), h = CGFloat(hh)
         if abs(g.width - w) > 0.01 || abs(g.height - h) > 0.01 { g.width = w; g.height = h }
         g.firstMaterial?.diffuse.contents = img
     }

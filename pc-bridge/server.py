@@ -249,42 +249,96 @@ def accept_loop(slot, port, stop):
         print("[video] iPhone подключился:", addr[0])
 
 
-def find_window(substrings):
-    """Клиентская область самого большого видимого окна, в заголовке которого есть одна из подстрок."""
+_proc_cache = {}
+
+
+def _proc_name(pid):
+    if pid not in _proc_cache:
+        try:
+            _proc_cache[pid] = psutil.Process(pid).name().lower()
+        except Exception:  # noqa: BLE001
+            _proc_cache[pid] = ""
+    return _proc_cache[pid]
+
+
+def list_windows():
+    """Все видимые окна: (hwnd, заголовок, процесс, (x, y, w, h)) — клиентская область."""
     if os.name != "nt":
-        return None
+        return []
     import ctypes.wintypes as wt
     user32 = ctypes.windll.user32
-    found = []
+    out = []
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
     def cb(hwnd, _lparam):
         if user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
             n = user32.GetWindowTextLengthW(hwnd)
+            buf = ctypes.create_unicode_buffer(n + 1)
             if n:
-                buf = ctypes.create_unicode_buffer(n + 1)
                 user32.GetWindowTextW(hwnd, buf, n + 1)
-                title = buf.value.lower()
-                if any(s.lower() in title for s in substrings):
-                    r = wt.RECT()
-                    user32.GetClientRect(hwnd, ctypes.byref(r))
-                    pt = wt.POINT(0, 0)
-                    user32.ClientToScreen(hwnd, ctypes.byref(pt))
-                    w, h = r.right - r.left, r.bottom - r.top
-                    if w >= 128 and h >= 128:
-                        found.append((w * h, pt.x, pt.y, w, h))
+            r = wt.RECT()
+            user32.GetClientRect(hwnd, ctypes.byref(r))
+            pt = wt.POINT(0, 0)
+            user32.ClientToScreen(hwnd, ctypes.byref(pt))
+            w, h = r.right - r.left, r.bottom - r.top
+            if w >= 128 and h >= 128:
+                pid = wt.DWORD(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                out.append((hwnd, buf.value, _proc_name(pid.value), (pt.x, pt.y, w, h)))
         return True
 
     user32.EnumWindows(cb, 0)
-    if not found:
-        return None
-    _, x, y, w, h = max(found)
-    return x, y, w, h
+    return out
+
+
+def driver_rect():
+    """Прямоугольник окна шлема из настроек драйвера quest_bridge (на случай, если окно не нашлось)."""
+    p = os.path.expandvars(r"%LOCALAPPDATA%\openvr\openvrpaths.vrpath")
+    try:
+        with open(p, encoding="utf-8") as f:
+            dirs = json.load(f).get("external_drivers") or []
+        for d in dirs:
+            if os.path.basename(os.path.normpath(d)).lower() == "quest_bridge":
+                with open(os.path.join(d, "resources", "settings", "default.vrsettings"), encoding="utf-8") as f:
+                    c = json.load(f)["driver_quest_bridge"]
+                return (int(c["windowX"]), int(c["windowY"]), int(c["windowWidth"]), int(c["windowHeight"]))
+    except (OSError, ValueError, KeyError):
+        pass
+    return None
+
+
+def pick_source(a, titles):
+    """Возвращает (прямоугольник, описание, hwnd) или (None, ..., None) для захвата монитора."""
+    if a.source == "monitor":
+        return None, "монитор %d" % a.monitor, None
+    wins = list_windows()
+    best = None
+    for hwnd, title, proc, rect in wins:                      # 1) окно процесса vrcompositor.exe
+        if proc == "vrcompositor.exe" and (best is None or rect[2] * rect[3] > best[3][2] * best[3][3]):
+            best = (hwnd, title, proc, rect)
+    if best is None:                                           # 2) по части заголовка
+        for hwnd, title, proc, rect in wins:
+            if any(t.lower() in title.lower() for t in titles) and (best is None or rect[2] * rect[3] > best[3][2] * best[3][3]):
+                best = (hwnd, title, proc, rect)
+    if best:
+        return best[3], "окно «%s» (%s)" % (best[1] or "без названия", best[2]), best[0]
+    r = driver_rect()                                          # 3) по настройкам драйвера
+    if r and steamvr_running():
+        return r, "область из настроек драйвера", None
+    return None, "монитор %d (окно SteamVR не найдено)" % a.monitor, None
+
+
+def make_topmost(hwnd):
+    try:
+        # HWND_TOPMOST = -1; SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE = 0x0001|0x0002|0x0010
+        ctypes.windll.user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0013)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def video_loop(a, slot, stop):
     sct = mss.mss()          # mss нужно создавать в том же потоке, где идёт захват
-    rect, rect_t, warned = None, 0.0, False
+    rect, rect_t, last_desc, topmost_done = None, 0.0, None, set()
     period = 1.0 / a.fps
     titles = [t.strip() for t in a.window_title.split(",") if t.strip()]
     while not stop.is_set():
@@ -295,10 +349,13 @@ def video_loop(a, slot, stop):
             continue
         if t0 - rect_t > 1.0:
             rect_t = t0
-            rect = find_window(titles) if a.source != "monitor" else None
-            if rect is None and a.source == "window" and not warned:
-                print("[video] окно SteamVR не найдено, пока снимаю монитор", a.monitor)
-                warned = True
+            rect, desc, hwnd = pick_source(a, titles)
+            if desc != last_desc:
+                print("[video] источник кадра:", desc, "" if rect is None else "%dx%d @%d,%d" % (rect[2], rect[3], rect[0], rect[1]))
+                last_desc = desc
+            if hwnd and a.topmost and hwnd not in topmost_done:
+                make_topmost(hwnd)
+                topmost_done.add(hwnd)
         region = ({"left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]}
                   if rect else sct.monitors[min(a.monitor, len(sct.monitors) - 1)])
         try:
@@ -410,8 +467,16 @@ def main():
     ap.add_argument("--mode", choices=["auto", "sbs", "mono"], default="auto",
                     help="sbs: кадр уже содержит оба глаза; mono: продублировать на оба глаза")
     ap.add_argument("--swap-eyes", action="store_true")
+    ap.add_argument("--no-topmost", dest="topmost", action="store_false",
+                    help="не поднимать окно шлема поверх остальных (иначе его могут перекрыть → чёрный кадр)")
+    ap.add_argument("--list-windows", action="store_true", help="показать видимые окна и выйти")
     ap.add_argument("--no-steamvr-watch", action="store_true")
     a = ap.parse_args()
+
+    if a.list_windows:
+        for hwnd, title, proc, rect in list_windows():
+            print("%-22s %-36s %dx%d @%d,%d" % (proc, title[:36], rect[2], rect[3], rect[0], rect[1]))
+        return
 
     stop = threading.Event()
     slot = ClientSlot()

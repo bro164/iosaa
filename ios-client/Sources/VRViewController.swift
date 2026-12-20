@@ -25,8 +25,12 @@ final class VRViewController: UIViewController {
     private var shared = TrackingSnapshot()
     private var streaming = false
     private var lastTick = CACurrentMediaTime()
-    private var smoothPos: [SIMD3<Float>?] = [nil, nil]
     private var smoothRot: [simd_quatf?] = [nil, nil]
+    private var lastGood: [HandState?] = [nil, nil]
+    private var lastGoodTime: [Double] = [0, 0]
+    private var jointFilters: [[OneEuro3]] = (0..<2).map { _ in
+        (0..<21).map { _ in OneEuro3(minCutoff: 1.4, beta: 10, depthCutoff: 0.6) }
+    }
     private var prevY: [Float?] = [nil, nil]
     private var swing: Float = 0
     private let ciContext = CIContext()
@@ -196,16 +200,27 @@ final class VRViewController: UIViewController {
         lock.unlock()
 
         var states = [frame.left, frame.right]
-        if age > 0.25 { states[0].tracked = false; states[1].tracked = false }
+        if age > 0.3 { states[0].tracked = false; states[1].tracked = false }
         for i in 0..<2 {
-            guard states[i].tracked else { smoothPos[i] = nil; smoothRot[i] = nil; continue }
-            let p = smoothPos[i].map { $0 + (states[i].position - $0) * 0.55 } ?? states[i].position
-            let r = smoothRot[i].map { simd_slerp($0, states[i].rotation, 0.5) } ?? states[i].rotation
-            smoothPos[i] = p; smoothRot[i] = r
-            let delta = p - states[i].position
-            states[i].position = p
-            states[i].rotation = r
-            states[i].joints = states[i].joints.map { $0 + delta }
+            if states[i].tracked {
+                var st = states[i]
+                for k in 0..<21 { st.joints[k] = jointFilters[i][k].filter(st.joints[k], at: now) }
+                st.position = (st.joints[0] + st.joints[9]) * 0.5
+                if let old = smoothRot[i] {
+                    let ang = 2 * acos(min(1, abs(simd_dot(old, st.rotation))))
+                    st.rotation = simd_slerp(old, st.rotation, min(0.9, 0.25 + ang * 1.2))
+                }
+                smoothRot[i] = st.rotation
+                lastGood[i] = st
+                lastGoodTime[i] = now
+                states[i] = st
+            } else if let g = lastGood[i], now - lastGoodTime[i] < 0.2 {
+                states[i] = g                    // короткие пропадания Vision не рвут руку
+            } else {
+                lastGood[i] = nil
+                smoothRot[i] = nil
+                for k in 0..<21 { jointFilters[i][k].reset() }
+            }
         }
         visual.update(states)
 

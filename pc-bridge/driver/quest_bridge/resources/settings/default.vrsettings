@@ -2,9 +2,9 @@
 	"driver_quest_bridge": {
 		"windowX": 0,
 		"windowY": 0,
-		"windowWidth": 2160,
+		"windowWidth": 1920,
 		"windowHeight": 1080,
-		"renderWidth": 1080,
+		"renderWidth": 960,
 		"renderHeight": 1080,
 		"displayFrequency": 60,
 		"udpPort": 9945
